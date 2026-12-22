@@ -45,6 +45,11 @@ html,body{height:100%;overflow:hidden;background:#02040a;color:var(--ink);
 #hint{bottom:20px;left:50%;transform:translateX(-50%);padding:9px 22px;font-size:11px;
  letter-spacing:.22em;text-transform:uppercase;color:var(--mut);white-space:nowrap}
 #hint b{color:var(--ink);font-weight:600}
+#muteInd{bottom:20px;right:20px;padding:9px 16px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--mut);pointer-events:auto;cursor:pointer}
+#muteInd b{color:var(--cyan)}
+#breakdown{margin:16px auto 0;max-width:380px;text-align:left}
+#breakdown .row{display:flex;justify-content:space-between;padding:6px 14px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--mut);border-bottom:1px solid rgba(255,255,255,.06)}
+#breakdown .row.total{color:var(--ink);font-weight:700}
 #dashBtn{position:fixed;z-index:11;right:22px;bottom:64px;width:84px;height:84px;border-radius:50%;
  display:none;align-items:center;justify-content:center;font-size:11px;letter-spacing:.3em;
  color:var(--ink);cursor:pointer;pointer-events:auto;user-select:none;-webkit-user-select:none}
@@ -103,17 +108,19 @@ h1{font-size:clamp(40px,8vw,62px);font-weight:800;letter-spacing:.14em;line-heig
 </div>
 <div class="hud" id="wave"><div class="wname" id="waveName"></div><div class="wsub" id="waveSub"></div></div>
 <div class="hud" id="fever">FEVER</div>
-<div class="hud glass" id="hint"><b>Move</b> mouse / WASD &nbsp;·&nbsp; <b>Space</b> dash &nbsp;·&nbsp; skim shards &nbsp;·&nbsp; <b>P</b> pause <b>M</b> mute</div>
+<div class="hud glass" id="hint"><b>Move</b> mouse / WASD &nbsp;·&nbsp; <b>Space</b> dash (ring = cooldown) &nbsp;·&nbsp; skim inside shard rings &nbsp;·&nbsp; combo ×8 = <b>FEVER</b> &nbsp;·&nbsp; <b>P</b> pause <b>M</b> mute</div>
 <div id="dashBtn" class="glass">DASH</div>
+<div class="hud glass" id="muteInd" title="Toggle sound (M)">Sound <b id="muteState">ON</b></div>
 <div id="count"></div>
 
 <div class="screen" id="startScr"><div class="card glass">
  <div class="eyebrow">Ninety seconds · One line through the storm</div>
  <h1>AETHERLINE</h1><div class="tag">Thread the aether. Skim the shards.<br>Dash through what would kill you.</div>
  <div class="rules">
-  <div class="rule"><div class="k">◈</div><div class="d">Collect cores<br>build combo</div></div>
-  <div class="rule"><div class="k">◇</div><div class="d">Near-miss shards<br>risk pays ×3</div></div>
-  <div class="rule"><div class="k">⟡</div><div class="d">Dash shatters<br>fever doubles</div></div>
+  <div class="rule"><div class="k">◈</div><div class="d">Collect cores<br>+combo each</div></div>
+  <div class="rule"><div class="k">◎</div><div class="d">Skim inside the ring<br>near-miss pays</div></div>
+  <div class="rule"><div class="k">⟡</div><div class="d">Dash through shards<br>to shatter them</div></div>
+  <div class="rule"><div class="k">★</div><div class="d">Combo ×8 = FEVER<br>2× score + magnet</div></div>
  </div>
  <button class="btn" id="startBtn">Enter the line</button>
  <div class="tag" style="margin-top:18px;font-size:11px">Mouse / touch / WASD to fly · Space to dash</div>
@@ -129,6 +136,7 @@ h1{font-size:clamp(40px,8vw,62px);font-weight:800;letter-spacing:.14em;line-heig
   <div class="stat"><div class="v" id="stShatter">0</div><div class="l">Shattered</div></div>
   <div class="stat"><div class="v" id="stCombo">×1</div><div class="l">Best combo</div></div>
  </div>
+ <div id="breakdown"></div>
  <div id="nameRow"><input id="nameIn" maxlength="10" placeholder="CALLSIGN" autocomplete="off">
   <button class="btn" id="saveBtn" style="margin-top:0;padding:13px 30px">Save</button></div>
  <div id="board"></div>
@@ -207,8 +215,12 @@ let score,combo,bestCombo,comboT,fever,feverT,cores,shards,parts,floats,stats,wa
 const ship={x:0,y:0,vx:0,vy:0,tx:0,ty:0,angle:0,dash:0,dashCd:0,inv:0,trail:[]};
 const keys={};
 function reset(){score=0;combo=1;bestCombo=1;comboT=0;fever=0;feverT=0;cores=[];shards=[];parts=[];floats=[];
- stats={cores:0,near:0,shatter:0};waveIdx=-1;spawnT=0;coreT=0;elapsed=0;shake=0;flash=0;
- ship.x=W*.28;ship.y=H/2;ship.tx=ship.x;ship.ty=ship.y;ship.vx=ship.vy=0;ship.dash=0;ship.dashCd=0;ship.inv=0;ship.trail=[];}
+ stats={cores:0,near:0,shatter:0,ptsCore:0,ptsNear:0,ptsShatter:0,penalty:0,breaches:0};waveIdx=-1;spawnT=0;coreT=0;elapsed=0;shake=0;flash=0;
+ ship.x=W*.28;ship.y=H/2;ship.tx=ship.x;ship.ty=ship.y;ship.vx=ship.vy=0;ship.dash=0;ship.dashCd=0;ship.inv=0;ship.trail=[];
+ /* restart: HUD resets immediately, even during countdown */
+ $('score').textContent='0';$('time').textContent='1:30';$('time').style.color='';
+ $('combo').textContent='×1';$('comboFill').style.width='0%';
+ $('fever').style.opacity=0;$('wave').style.opacity=0;}
 reset();
 /* audio: layered synth, pitch climbs with combo */
 let AC=null;
@@ -225,15 +237,15 @@ const sfx={core:()=>tone(520+combo*46,.16,'sine',.11,320),near:()=>tone(1180,.1,
 function burst(x,y,n,col,sp=260,life=.7,size=2.4){for(let i=0;i<n;i++){const a=Math.random()*6.283,s=sp*(.25+Math.random());
  parts.push({x,y,vx:Math.cos(a)*s-120,vy:Math.sin(a)*s,life:life*(.5+Math.random()),max:life,col,size:size*Math.random()+.6});}}
 function floatTxt(x,y,txt,col='#a5f3fc',big=false){floats.push({x,y,txt,col,life:1,big});}
-function addScore(n,x,y,label){const v=Math.round(n*combo*(fever?2:1));score+=v;
+function addScore(n,x,y,label,cat){const v=Math.round(n*combo*(fever?2:1));score+=v;if(cat)stats[cat]+=v;
  if(label)floatTxt(x,y,label+' +'+v,fever?'#fde68a':'#a5f3fc');}
 function bumpCombo(){combo=Math.min(12,combo+1);bestCombo=Math.max(bestCombo,combo);comboT=3.2;
  if(combo>=8&&!fever){fever=1;feverT=8;const f=$('fever');f.style.transition='none';f.style.opacity=1;
   requestAnimationFrame(()=>{f.style.transition='opacity 1.6s';f.style.opacity=0;});sfx.fever();
   burst(ship.x,ship.y,70,'#fbbf24',420,1,3);}}
 function spawnCore(){const gold=waveIdx===2&&Math.random()<.45;
- cores.push({x:W+40,y:60+Math.random()*(H-120),r:gold?13:10,gold,ph:Math.random()*6.28,vx:-(240+elapsed*3.4)});}
-function spawnShard(){const s=20+Math.random()*30;
+ cores.push({x:W+40,y:60+Math.random()*(H-120),r:gold?17:14,gold,ph:Math.random()*6.28,vx:-(240+elapsed*3.4)});}
+function spawnShard(){const s=30+Math.random()*36;
  shards.push({x:W+70,y:50+Math.random()*(H-100),r:s,rot:Math.random()*6.28,vr:(Math.random()-.5)*1.6,
   vx:-(300+elapsed*5.2+Math.random()*130),vy:(Math.random()-.5)*46,near:false,seed:Math.random()*10});}
 function waveCheck(){for(let i=WAVES.length-1;i>=0;i--)if(elapsed>=WAVES[i].t){
@@ -261,10 +273,10 @@ function update(dt){elapsed+=dt;waveCheck();
  ship.x+=ship.vx*dt+(ship.dash>0?620*dt:0);ship.y+=ship.vy*dt;
  ship.x=Math.max(26,Math.min(W-26,ship.x));ship.y=Math.max(76,Math.min(H-36,ship.y));
  ship.angle=Math.max(-.55,Math.min(.55,ship.vy*.00085));
- ship.trail.unshift({x:ship.x-16,y:ship.y});if(ship.trail.length>34)ship.trail.pop();
+ ship.trail.unshift({x:ship.x-16,y:ship.y});if(ship.trail.length>16)ship.trail.pop();
  if(Math.random()<.85)parts.push({x:ship.x-18,y:ship.y+(Math.random()-.5)*7,
   vx:-320-Math.random()*160-(ship.dash>0?420:0),vy:(Math.random()-.5)*36,life:.55,max:.55,
-  col:fever?'#fbbf24':'#38bdf8',size:1.6+Math.random()*2});
+  col:fever?'#fde68a':'#a5f3fc',size:1.1+Math.random()*1.4});
  /* spawns scale with wave */
  spawnT-=dt;const shardRate=Math.max(.34,1.05-waveIdx*.17-elapsed*.004);
  if(spawnT<=0){spawnShard();if(waveIdx>=3&&Math.random()<.4)spawnShard();spawnT=shardRate*(0.7+Math.random()*.6);}
@@ -272,17 +284,17 @@ function update(dt){elapsed+=dt;waveCheck();
  for(const c of cores){c.x+=c.vx*dt;c.ph+=dt*4;
   const dx=ship.x-c.x,dy=ship.y-c.y,d=Math.hypot(dx,dy);
   if(fever&&d<230){c.x+=dx/d*460*dt;c.y+=dy/d*460*dt;}
-  if(d<34){c.dead=true;stats.cores++;addScore(c.gold?150:50,c.x,c.y-18,c.gold?'GOLD':'');
+  if(d<46){c.dead=true;stats.cores++;addScore(c.gold?150:50,c.x,c.y-18,c.gold?'GOLD':'','ptsCore');
    burst(c.x,c.y,c.gold?34:18,c.gold?'#fbbf24':'#67e8f9',300,.7,2.6);sfx.core();bumpCombo();}}
  cores=cores.filter(c=>!c.dead&&c.x>-60);
  for(const s of shards){s.x+=s.vx*dt;s.y+=s.vy*dt;s.rot+=s.vr*dt;
   if(s.y<60||s.y>H-60)s.vy*=-1;
   const d=Math.hypot(ship.x-s.x,ship.y-s.y);
-  if(d<s.r+15){if(ship.dash>0){s.dead=true;stats.shatter++;addScore(120,s.x,s.y-24,'SHATTER');
+  if(d<s.r+20){if(ship.dash>0){s.dead=true;stats.shatter++;addScore(120,s.x,s.y-24,'SHATTER','ptsShatter');
     burst(s.x,s.y,44,'#c4b5fd',460,.9,3);burst(s.x,s.y,20,'#ffffff',300,.5,2);shake=Math.max(shake,7);sfx.shatter();bumpCombo();}
-   else if(ship.inv<=0){s.dead=true;ship.inv=1.4;combo=1;comboT=0;fever=0;score=Math.max(0,score-200);
-    flash=1;shake=16;burst(ship.x,ship.y,50,'#fb7185',440,.9,3);floatTxt(ship.x,ship.y-34,'HULL BREACH −200','#fda4af',true);sfx.hit();}}
-  else if(!s.near&&d<s.r+52&&s.x<ship.x+10){s.near=true;stats.near++;addScore(75,s.x,s.y-s.r-12,'NEAR-MISS');
+   else if(ship.inv<=0){s.dead=true;ship.inv=1.4;combo=1;comboT=0;fever=0;const pen=Math.min(50,score);score-=pen;stats.penalty+=pen;stats.breaches++;
+    flash=1;shake=16;burst(ship.x,ship.y,50,'#fb7185',440,.9,3);floatTxt(ship.x,ship.y-44,'HULL BREACH −'+pen,'#fda4af',true);sfx.hit();}}
+  else if(!s.near&&d<s.r+64&&s.x<ship.x+10){s.near=true;stats.near++;addScore(75,s.x,s.y-s.r-12,'NEAR-MISS','ptsNear');
    burst(ship.x,ship.y,12,'#fde68a',240,.45,2);sfx.near();bumpCombo();}}
  shards=shards.filter(s=>!s.dead&&s.x>-90);
  for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=Math.pow(.02,dt);p.life-=dt;}
@@ -297,14 +309,20 @@ function update(dt){elapsed+=dt;waveCheck();
  $('combo').textContent='×'+combo+(fever?' FEVER':'');
  $('comboFill').style.width=(combo>1?Math.max(0,comboT/3.2*100):0)+'%';}
 /* ---------- drawing: glass crystal + sleek dart ---------- */
-function drawShard(s){ctx.save();ctx.translate(s.x,s.y);ctx.rotate(s.rot);
+function drawShard(s){/* visible skim radius: fly through this ring without touching the crystal */
+ const sd=Math.hypot(ship.x-s.x,ship.y-s.y),inSkim=sd<s.r+64&&sd>=s.r+20;
+ ctx.save();ctx.beginPath();ctx.arc(s.x,s.y,s.r+64,0,6.283);
+ ctx.setLineDash([5,9]);ctx.strokeStyle=inSkim?'rgba(253,224,171,.95)':'rgba(196,181,253,.34)';
+ ctx.lineWidth=inSkim?2.4:1.4;ctx.shadowColor=inSkim?'#fbbf24':'transparent';ctx.shadowBlur=inSkim?14:0;
+ ctx.stroke();ctx.restore();
+ ctx.save();ctx.translate(s.x,s.y);ctx.rotate(s.rot);
  const g=ctx.createLinearGradient(-s.r,-s.r,s.r,s.r);
- g.addColorStop(0,'rgba(216,200,255,.55)');g.addColorStop(.5,'rgba(103,232,249,.22)');g.addColorStop(1,'rgba(76,29,149,.5)');
+ g.addColorStop(0,'rgba(237,233,255,.92)');g.addColorStop(.5,'rgba(165,243,252,.55)');g.addColorStop(1,'rgba(124,58,237,.85)');
  ctx.beginPath();const n=6;
  for(let i=0;i<n;i++){const a=i/n*6.283,r=s.r*(.72+.28*Math.sin(s.seed+i*2.4));
   i?ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r):ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r);}
  ctx.closePath();ctx.fillStyle=g;ctx.fill();
- ctx.strokeStyle='rgba(196,181,253,.85)';ctx.lineWidth=1.3;
+ ctx.strokeStyle='rgba(255,255,255,.95)';ctx.lineWidth=2;
  ctx.shadowColor='rgba(167,139,250,.9)';ctx.shadowBlur=16;ctx.stroke();ctx.shadowBlur=0;
  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(s.r*.8,-s.r*.35);ctx.moveTo(0,0);ctx.lineTo(-s.r*.55,s.r*.6);
  ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=.8;ctx.stroke();
@@ -325,10 +343,10 @@ function drawShip(){/* ribbon trail */
   for(const p of ship.trail)ctx.lineTo(p.x,p.y);
   const g=ctx.createLinearGradient(ship.x,0,ship.x-260,0);
   const col=fever?'251,191,36':'56,189,248';
-  g.addColorStop(0,`rgba(${col},.75)`);g.addColorStop(1,`rgba(${col},0)`);
-  ctx.strokeStyle=g;ctx.lineWidth=3.2;ctx.lineCap='round';
-  ctx.shadowColor=`rgba(${col},.9)`;ctx.shadowBlur=14;ctx.stroke();ctx.shadowBlur=0;}
- ctx.save();ctx.translate(ship.x,ship.y);ctx.rotate(ship.angle);ctx.scale(1.3,1.3);
+  g.addColorStop(0,`rgba(${col},.42)`);g.addColorStop(1,`rgba(${col},0)`);
+  ctx.strokeStyle=g;ctx.lineWidth=1.7;ctx.lineCap='round';
+  ctx.shadowColor=`rgba(${col},.9)`;ctx.shadowBlur=5;ctx.stroke();ctx.shadowBlur=0;}
+ ctx.save();ctx.translate(ship.x,ship.y);ctx.rotate(ship.angle);ctx.scale(1.8,1.8);
  if(ship.inv>0&&Math.floor(performance.now()/90)%2===0)ctx.globalAlpha=.35;
  /* engine flame */
  const fl=16+Math.random()*9+(ship.dash>0?30:0);
@@ -349,7 +367,15 @@ function drawShip(){/* ribbon trail */
  ctx.beginPath();ctx.ellipse(8,0,10,3.6,0,0,6.283);ctx.fillStyle=cg;ctx.fill();
  for(const wy of[-13.5,13.5]){ctx.beginPath();ctx.arc(-14,wy,2.1,0,6.283);
   ctx.fillStyle=fever?'#fbbf24':'#f0abfc';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=12;ctx.fill();}
- ctx.restore();}
+ ctx.restore();
+ /* dash cooldown ring: full cyan ring = dash ready */
+ const ready=ship.dashCd<=0,frac=ready?1:1-ship.dashCd/1.15;
+ ctx.save();ctx.beginPath();ctx.arc(ship.x,ship.y,52,0,6.283);
+ ctx.strokeStyle='rgba(255,255,255,.16)';ctx.lineWidth=3;ctx.stroke();
+ ctx.beginPath();ctx.arc(ship.x,ship.y,52,-Math.PI/2,-Math.PI/2+frac*6.283);
+ ctx.strokeStyle=ready?'rgba(103,232,249,.95)':'rgba(251,191,36,.9)';ctx.lineWidth=3.4;
+ ctx.shadowColor=ctx.strokeStyle;ctx.shadowBlur=ready?12:4;ctx.stroke();ctx.restore();
+ const db=$('dashBtn');db.style.opacity=ready?1:.45;db.textContent=ready?'DASH':'···';}
 function draw(){ctx.clearRect(0,0,W,H);ctx.save();
  if(shake>.3)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
  ctx.globalCompositeOperation='lighter';
@@ -381,6 +407,12 @@ function startRun(){audio();reset();state='play';paused=false;
 function endRun(){state='end';sfx.fever();burst(ship.x,ship.y,90,'#67e8f9',520,1.2,3);
  $('finalScore').textContent=score.toLocaleString();
  $('rank').textContent=score>=9000?'◆ Aether Ace':score>=6000?'◆ Storm Rider':score>=3500?'◆ Line Runner':score>=1500?'◆ Drift Pilot':'◆ Cadet';
+ $('breakdown').innerHTML=
+  `<div class="row"><span>Cores ×${stats.cores}</span><span>+${stats.ptsCore.toLocaleString()}</span></div>`+
+  `<div class="row"><span>Near-miss ×${stats.near}</span><span>+${stats.ptsNear.toLocaleString()}</span></div>`+
+  `<div class="row"><span>Shattered ×${stats.shatter}</span><span>+${stats.ptsShatter.toLocaleString()}</span></div>`+
+  `<div class="row"><span>Hull breaches ×${stats.breaches}</span><span>−${stats.penalty.toLocaleString()}</span></div>`+
+  `<div class="row total"><span>Final score</span><span>${score.toLocaleString()}</span></div>`;
  $('stCores').textContent=stats.cores;$('stNear').textContent=stats.near;
  $('stShatter').textContent=stats.shatter;$('stCombo').textContent='×'+bestCombo;
  renderBoard(null);$('endScr').classList.remove('hidden');}
@@ -397,11 +429,13 @@ $('startBtn').onclick=startRun;$('againBtn').onclick=startRun;
 addEventListener('pointermove',e=>{ship.tx=e.clientX;ship.ty=e.clientY;});
 addEventListener('pointerdown',e=>{if(state==='play'&&e.target===cv){ship.tx=e.clientX;ship.ty=e.clientY;}});
 $('dashBtn').addEventListener('pointerdown',e=>{e.preventDefault();dash();});
+function toggleMute(){muted=!muted;$('muteState').textContent=muted?'OFF':'ON';$('muteInd').style.opacity=muted?.55:1;}
+$('muteInd').addEventListener('click',toggleMute);
 const KEYMAP={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down'};
 addEventListener('keydown',e=>{if(KEYMAP[e.code]){keys[KEYMAP[e.code]]=true;e.preventDefault();}
  if(e.code==='Space'){e.preventDefault();if(state==='menu'||state==='end')startRun();else dash();}
  if(e.code==='KeyP'&&state==='play')paused=!paused;
- if(e.code==='KeyM')muted=!muted;});
+ if(e.code==='KeyM')toggleMute();});
 addEventListener('keyup',e=>{if(KEYMAP[e.code])keys[KEYMAP[e.code]]=false;});
 /* main loop */
 function frame(now){requestAnimationFrame(frame);
@@ -415,13 +449,13 @@ function frame(now){requestAnimationFrame(frame);
  else{ /* menu / end ambience */
   for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}parts=parts.filter(p=>p.life>0);
   if(state==='menu'){ship.x=W*.28;ship.y=H/2+Math.sin(now/900)*26;ship.angle=Math.cos(now/900)*.08;
-   ship.trail.unshift({x:ship.x-16,y:ship.y});if(ship.trail.length>34)ship.trail.pop();
+   ship.trail.unshift({x:ship.x-16,y:ship.y});if(ship.trail.length>16)ship.trail.pop();
    if(Math.random()<.7)parts.push({x:ship.x-18,y:ship.y+(Math.random()-.5)*6,vx:-300,vy:0,life:.55,max:.55,col:'#38bdf8',size:2});}}
  draw();
  if(paused){ctx.fillStyle='rgba(2,6,14,.55)';ctx.fillRect(0,0,W,H);
   ctx.fillStyle='#e8f4ff';ctx.font='200 44px Inter,system-ui';ctx.textAlign='center';
   ctx.fillText('P A U S E D',W/2,H/2);}}
-function drawShipIdle(dt){ship.trail.unshift({x:ship.x-16,y:ship.y});if(ship.trail.length>34)ship.trail.pop();}
+function drawShipIdle(dt){ship.trail.unshift({x:ship.x-16,y:ship.y});if(ship.trail.length>16)ship.trail.pop();}
 requestAnimationFrame(frame);
 if(DEMO)setTimeout(startRun,400);
 </script></body></html>
